@@ -14,8 +14,15 @@ grp0 = "Portfolio"
 portfolioSize = input.float(10000, "Portfolio Size (chart currency)", minval=1, group=grp0)
 
 grp1 = "Signal A — Uptrend Dip"
-crashPct       = input.float(7.0, "Crash % from recent high",           minval=1.0, step=0.5, group=grp1)
-lookback       = input.int(20,    "Lookback bars for recent high",       minval=5,             group=grp1)
+useAutoCrash      = input.bool(true,  "Auto-adjust crash % to asset volatility",   group=grp1,
+                        tooltip="ON: measures the asset's own historical max dip and enters at a fraction of it. Adapts automatically to SPX (small dips) vs IHSG (large dips) vs BTC (huge dips). OFF: uses the fixed % below.")
+autoCrashRatio    = input.float(0.5,  "Entry at X fraction of historical max dip", minval=0.1, maxval=1.0, step=0.05, group=grp1,
+                        tooltip="0.5 = enter when current dip reaches 50% of the deepest dip ever seen over the lookback window. 0.3 = earlier entry, 0.7 = wait for deeper dip.")
+autoCrashLookback = input.int(100,    "History window to measure max dip (bars)",  minval=10,             group=grp1,
+                        tooltip="Rolling window to measure the asset's typical max dip. 100 bars on 1D = ~5 months of recent conditions. Keep SHORT (50-150) so a once-in-a-decade crash (like COVID) doesn't permanently inflate the threshold for years afterward. Longer windows = threshold anchored to historical extremes.")
+crashPct          = input.float(7.0,  "Manual crash % (when auto is OFF)",          minval=1.0, step=0.5, group=grp1,
+                        tooltip="Used only when auto-adjust is disabled. SPX≈7%, UK100≈4%, IHSG≈20%, BTC≈30%.")
+lookback          = input.int(20,     "Lookback bars for recent high",              minval=5,             group=grp1)
 useTrendFilter  = input.bool(true, "Only enter when price > Trend MA",   group=grp1,
                     tooltip="Buy dips only in uptrending markets.")
 trendMAPeriod   = input.int(100,  "Trend MA period",                     minval=10,            group=grp1)
@@ -42,9 +49,22 @@ emaDipPct     = input.float(5.0,  "Trigger when price X% below EMA",    minval=0
 emaDipTrend   = input.bool(true,  "Require uptrend for EMA dip too",    group=grp1b,
                     tooltip="ON (default): EMA dip entries also require price above trend MA. Turn off only to catch recoveries in corrections — dangerous in prolonged bear markets.")
 
+grp1e = "Signal C — MACD Crossover Dip"
+useMacdDip        = input.bool(true,  "Enable MACD crossover breakout entry",             group=grp1e,
+                        tooltip="On bullish MACD crossover, wait for price to rise X% above crossover price before entering. If price drops X% below instead, invalidate and wait for next crossover.")
+macdFast          = input.int(12,    "MACD fast EMA",                                      minval=2,            group=grp1e)
+macdSlow          = input.int(26,    "MACD slow EMA",                                      minval=2,            group=grp1e)
+macdSignal        = input.int(9,     "MACD signal EMA",                                    minval=2,            group=grp1e)
+macdEntryPct      = input.float(10.0,"Enter when price rises X% above crossover price",    minval=0.5, step=0.5, group=grp1e,
+                        tooltip="10% = enter only after price confirms momentum by rising 10% above the MACD bullish crossover price.")
+macdInvalidatePct = input.float(10.0,"Invalidate if price drops X% below crossover price", minval=0.5, step=0.5, group=grp1e,
+                        tooltip="10% = if price falls 10% below the crossover price before reaching the entry target, cancel the setup and wait for the next crossover.")
+macdDipTrend      = input.bool(true, "Require uptrend for MACD entry too",                  group=grp1e,
+                        tooltip="ON: MACD entries also require price above the trend MA buffer.")
+
 grp1c = "Pyramiding"
 maxPyramid = input.int(3, "Max entries per open trade", minval=1, group=grp1c,
-                tooltip="Signal A, Signal B, and Compounding all share this counter. Resets when position closes.")
+                tooltip="Signal A, Signal B, Signal C, and Compounding all share this counter. Resets when position closes.")
 
 grp2 = "Risk Management"
 useEquityPct     = input.bool(true,  "Size position as % of equity (recommended)",    group=grp2,
@@ -137,13 +157,57 @@ bearBlock = useBearFilter and inBearRegime
 // Signal A: Uptrend Dip
 recentHigh   = ta.highest(high, lookback)
 crashPct_cur = (recentHigh - close) / recentHigh * 100.0
-sigA         = ta.crossover(crashPct_cur, crashPct) and entryAllowed
+
+// Auto-crash: rolling max dip over a SHORT recent window (100 bars default).
+// Short window = adapts to current volatility regime, not permanently anchored
+// to once-in-a-decade events like COVID. After COVID's 25% dip, a 500-bar
+// window keeps effectiveCrashPct=12.5% for ~2 years, starving the strategy
+// of signals. A 100-bar window recovers once the extreme rolls out (~5 months).
+histMaxDip        = ta.highest(crashPct_cur, autoCrashLookback)
+// Smooth with an EMA of the rolling max to prevent abrupt threshold jumps
+// when a new extreme enters or exits the window.
+var float smoothedMax = na
+smoothedMax      := na(smoothedMax) ? histMaxDip : 0.95 * smoothedMax + 0.05 * histMaxDip
+effectiveCrashPct = useAutoCrash ? smoothedMax * autoCrashRatio : crashPct
+
+sigA = ta.crossover(crashPct_cur, effectiveCrashPct) and entryAllowed
 
 // Signal B: EMA Oversold Dip
 emaDipMA    = ta.ema(close, emaDipPeriod)
 emaBelowPct = (emaDipMA - close) / emaDipMA * 100.0   // positive = price below EMA
 sigB        = useEmaDip and ta.crossover(emaBelowPct, emaDipPct) and
               (not emaDipTrend or entryAllowed)
+
+// Signal C: MACD Crossover Breakout
+// Logic: bullish MACD cross → record crossover price → enter if +X% above it.
+//        If price falls -X% below crossover before reaching target → invalidate.
+//        Bearish MACD cross → always invalidate (no trading in downward momentum).
+
+// Step 1 — compute MACD
+macdLine      = ta.ema(close, macdFast) - ta.ema(close, macdSlow)
+signalLine    = ta.ema(macdLine, macdSignal)
+macdBullCross = ta.crossover(macdLine, signalLine)   // momentum turns bullish
+macdBearCross = ta.crossunder(macdLine, signalLine)  // momentum turns bearish → no trade
+
+// Step 2 — track the price at the latest bullish crossover
+var float macdCrossPrice = na
+if macdBullCross
+    macdCrossPrice := close        // new setup: record crossover price
+if macdBearCross
+    macdCrossPrice := na           // bearish cross: cancel any pending setup
+
+// Step 3 — invalidate if price drops too far below crossover (failed breakout)
+macdDropFromCross = not na(macdCrossPrice) ? (macdCrossPrice - close) / macdCrossPrice * 100.0 : 0.0
+if not na(macdCrossPrice) and macdDropFromCross >= macdInvalidatePct
+    macdCrossPrice := na           // -10% from crossover = fake breakout, wait for next
+
+// Step 4 — measure rise from crossover price
+macdRisePct = not na(macdCrossPrice) ? (close - macdCrossPrice) / macdCrossPrice * 100.0 : 0.0
+
+// Step 5 — fire when price first crosses +entryPct% above crossover
+sigC = useMacdDip and not na(macdCrossPrice) and
+       ta.crossover(macdRisePct, macdEntryPct) and
+       (not macdDipTrend or entryAllowed)
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // POSITION STATE
@@ -216,6 +280,12 @@ if sigB and pyramidAllowed and not sigA and entryGate
     strategy.entry("B-EMA #" + str.tostring(pyramidCount), strategy.long, qty=qtyContracts,
                    comment="B: -" + str.tostring(math.round(emaBelowPct, 1)) + "% EMA")
 
+// Signal C: MACD crossover breakout
+if sigC and pyramidAllowed and not sigA and not sigB and entryGate
+    pyramidCount += 1
+    strategy.entry("C-MACD #" + str.tostring(pyramidCount), strategy.long, qty=qtyContracts,
+                   comment="C: +" + str.tostring(math.round(macdRisePct, 1)) + "% MACD xo@" + str.tostring(math.round(macdCrossPrice, 2)))
+
 // Compound on profit — now counts toward pyramid limit
 if compoundFire and pyramidAllowed and entryGate
     pyramidCount += 1
@@ -258,9 +328,11 @@ bgcolor(circuitBreakerOn                 ? color.new(color.purple, 85) : na, tit
 bgcolor(volTooHigh                       ? color.new(color.orange, 85) : na, title="High Volatility Zone")
 
 // Entry / exit signals
-plotshape(sigA and pyramidAllowed and entryGate,              "Signal A",         shape.triangleup,   location.belowbar, color.green,  size=size.normal)
-plotshape(sigB and pyramidAllowed and not sigA and entryGate, "Signal B (EMA)",   shape.triangleup,   location.belowbar, color.orange, size=size.small)
-plotshape(sigA and not pyramidAllowed,                        "A blocked (max)",  shape.xcross,       location.belowbar, color.gray,   size=size.tiny)
+plotshape(sigA and pyramidAllowed and entryGate,                           "Signal A",         shape.triangleup,   location.belowbar, color.green,  size=size.normal)
+plotshape(sigB and pyramidAllowed and not sigA and entryGate,              "Signal B (EMA)",   shape.triangleup,   location.belowbar, color.orange, size=size.small)
+plotshape(sigC and pyramidAllowed and not sigA and not sigB and entryGate, "Signal C (MACD)",  shape.triangleup,   location.belowbar, color.aqua,   size=size.small)
+plotshape(macdBullCross,                                                   "MACD Bull Cross",  shape.circle,       location.belowbar, color.teal,   size=size.tiny)
+plotshape(sigA and not pyramidAllowed,                                     "A blocked (max)",  shape.xcross,       location.belowbar, color.gray,   size=size.tiny)
 plotshape(compoundFire and not pyramidAllowed,                "Compound blocked", shape.xcross,       location.abovebar, color.gray,   size=size.tiny)
 plotshape(compoundFire and pyramidAllowed and entryGate,      "Compound",         shape.diamond,      location.abovebar, color.aqua,   size=size.small)
 plotshape(useTrendExit and inPos and trendCrossunder,         "Trend Exit",       shape.triangledown, location.abovebar, color.red,    size=size.normal)
@@ -287,7 +359,8 @@ if barstate.islast
                text_color=trendColor, text_size=size.small)
 
     table.cell(dash, 0, 2, "Sig A (dip)",     text_color=color.silver, text_size=size.small)
-    table.cell(dash, 1, 2, str.tostring(crashPct) + "% from " + str.tostring(lookback) + "-bar high" + (entryAllowed ? " ✓" : " ✗"),
+    autoLabel = useAutoCrash ? (" auto=" + str.tostring(math.round(effectiveCrashPct, 1)) + "% [ref=" + str.tostring(math.round(smoothedMax, 1)) + "%×" + str.tostring(autoCrashRatio) + "]") : ""
+    table.cell(dash, 1, 2, str.tostring(math.round(effectiveCrashPct, 1)) + "% from " + str.tostring(lookback) + "-bar high" + autoLabel + (entryAllowed ? " ✓" : " ✗"),
                text_color=color.green, text_size=size.small)
 
     table.cell(dash, 0, 3, "Sig B (EMA)",     text_color=color.silver, text_size=size.small)
