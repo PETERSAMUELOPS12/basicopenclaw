@@ -1,78 +1,97 @@
 //+------------------------------------------------------------------+
-//|  RSI MA Filter EA                                                 |
+//|  RSI MA Filter EA  v4  — Multi-Timeframe                         |
 //|                                                                    |
-//|  Strategy:                                                         |
-//|  1. Signal: RSI crosses into overbought/oversold zone             |
-//|     - RSI crosses above level → Sell signal                       |
-//|     - RSI crosses below level → Buy signal                        |
-//|  2. Filter: Simple Moving Average on a configurable timeframe     |
-//|     - Only Buy  when Ask price > MA value                         |
-//|     - Only Sell when Bid price < MA value                         |
-//|  3. Trades opened on bar-open ticks only (open-price mode)        |
-//|  4. Exit: fixed SL/TP in points, or on opposite RSI signal        |
+//|  Core fix: RSI runs on a HIGHER timeframe (default M15/H1)       |
+//|  so signals are based on meaningful price moves, not M1 noise.   |
+//|                                                                    |
+//|  Signal  : RSI exits extreme zone on InpRSITimeframe             |
+//|  Filter  : EMA(200) on InpMATimeframe — trend direction          |
+//|  Sizing  : ATR on current chart — adapts to live volatility      |
+//|  Entries : executed on current chart bar open                     |
 //+------------------------------------------------------------------+
-#property copyright "2025"
-#property version   "1.00"
+#property copyright "2026"
+#property version   "4.00"
 
 #include <Trade\Trade.mqh>
 
-//--- Inputs: RSI
-input int    InpRSIPeriod     = 14;    // RSI period
-input int    InpRSILevel      = 70;    // RSI overbought level (oversold = 100-level, e.g. 30)
+//--- Inputs: RSI  (signal timeframe — use M15 or H1, NOT M1)
+input ENUM_TIMEFRAMES InpRSITimeframe = PERIOD_M15;  // RSI timeframe (signal source)
+input int             InpRSIPeriod   = 14;            // RSI period
+input int             InpRSILevel    = 70;            // Overbought level (oversold = 100-level)
 
-//--- Inputs: Moving Average filter
-input int              InpMAPeriod    = 21;           // Moving average period
-input ENUM_TIMEFRAMES  InpMATimeframe = PERIOD_H1;    // Moving average timeframe
+//--- Inputs: MA trend filter
+input ENUM_TIMEFRAMES InpMATimeframe = PERIOD_H1;    // MA timeframe
+input int             InpMAPeriod   = 200;            // MA period
+input ENUM_MA_METHOD  InpMAMethod   = MODE_EMA;       // MA method
+
+//--- Inputs: ATR sizing (current chart timeframe)
+input int    InpATRPeriod = 14;   // ATR period
+input double InpATRSLMult = 1.5;  // Stop Loss multiplier
+input double InpATRTPMult = 3.0;  // Take Profit multiplier (RR = 1:2)
 
 //--- Inputs: Trade management
-input int    InpStopLoss      = 100;   // Stop loss in points (0 = disabled)
-input int    InpTakeProfit    = 100;   // Take profit in points (0 = disabled)
-input bool   InpCloseOpposite = true;  // Close trade on opposite RSI signal
+input bool   InpCloseOpposite = true;  // Close on opposite RSI exit signal
 input double InpLotSize       = 0.1;   // Lot size
+input int    InpCooldownBars  = 5;     // Min bars between trades (on RSI timeframe)
+
+//--- Inputs: Session filter (broker UTC+2/+3)
+input bool   InpTradeLondon  = true;  // London session  (08:00-17:00)
+input bool   InpTradeNewYork = true;  // New York session (14:00-22:00)
 
 //--- Global variables
-int      handleRSI;
-int      handleMA;
-double   bufferRSI[];
-double   bufferMA[];
-MqlTick  currentTick;
-CTrade   trade;
+int     handleRSI;
+int     handleMA;
+int     handleATR;
+double  bufferRSI[];
+double  bufferMA[];
+double  bufferATR[];
+MqlTick currentTick;
+CTrade  trade;
+
+// RSI state machine (tracks RSI on the signal timeframe)
+enum ENUM_RSI_STATE { RSI_IDLE, RSI_IN_OVERSOLD, RSI_IN_OVERBOUGHT };
+ENUM_RSI_STATE rsiState   = RSI_IDLE;
+datetime       lastRSIBar = 0;    // last processed RSI-TF bar
+int            barsSinceLastTrade = 0;
 
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   // Validate inputs
-   if(InpRSIPeriod <= 1)
+   if(InpRSIPeriod <= 1) { Alert("RSI period must be > 1"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpMAPeriod  <= 1) { Alert("MA period must be > 1");  return INIT_PARAMETERS_INCORRECT; }
+   if(InpATRPeriod <= 1) { Alert("ATR period must be > 1"); return INIT_PARAMETERS_INCORRECT; }
+   if(InpRSITimeframe == PERIOD_CURRENT && _Period == PERIOD_M1)
    {
-      Alert("RSI period must be greater than 1");
-      return INIT_PARAMETERS_INCORRECT;
-   }
-   if(InpMAPeriod <= 1)
-   {
-      Alert("MA period must be greater than 1");
+      Alert("Do not use M1 as RSI timeframe — set InpRSITimeframe to M15 or higher");
       return INIT_PARAMETERS_INCORRECT;
    }
 
    trade.SetExpertMagicNumber(112233);
 
-   // Create indicator handles
-   handleRSI = iRSI(_Symbol, PERIOD_CURRENT, InpRSIPeriod, PRICE_OPEN);
-   if(handleRSI == INVALID_HANDLE)
-   {
-      Alert("Failed to create indicator handle: RSI");
-      return INIT_FAILED;
-   }
+   // RSI on the signal timeframe
+   handleRSI = iRSI(_Symbol, InpRSITimeframe, InpRSIPeriod, PRICE_CLOSE);
+   // MA on the trend timeframe
+   handleMA  = iMA (_Symbol, InpMATimeframe, InpMAPeriod, 0, InpMAMethod, PRICE_CLOSE);
+   // ATR on the current (execution) timeframe
+   handleATR = iATR(_Symbol, PERIOD_CURRENT, InpATRPeriod);
 
-   handleMA = iMA(_Symbol, InpMATimeframe, InpMAPeriod, 0, MODE_SMA, PRICE_OPEN);
-   if(handleMA == INVALID_HANDLE)
+   if(handleRSI == INVALID_HANDLE || handleMA == INVALID_HANDLE || handleATR == INVALID_HANDLE)
    {
-      Alert("Failed to create indicator handle: MA");
+      Alert("Failed to create indicator handle(s)");
       return INIT_FAILED;
    }
 
    ArraySetAsSeries(bufferRSI, true);
    ArraySetAsSeries(bufferMA,  true);
+   ArraySetAsSeries(bufferATR, true);
 
+   rsiState = RSI_IDLE;
+   barsSinceLastTrade = InpCooldownBars; // allow immediate first trade
+
+   PrintFormat("RSI MA EA v4 | RSI(%s,%d) OB=%d OS=%d | MA(%s,EMA%d) | ATR(%d) SL=%.1fx TP=%.1fx",
+               EnumToString(InpRSITimeframe), InpRSIPeriod, InpRSILevel, 100-InpRSILevel,
+               EnumToString(InpMATimeframe), InpMAPeriod,
+               InpATRPeriod, InpATRSLMult, InpATRTPMult);
    return INIT_SUCCEEDED;
 }
 
@@ -81,87 +100,98 @@ void OnDeinit(const int reason)
 {
    IndicatorRelease(handleRSI);
    IndicatorRelease(handleMA);
+   IndicatorRelease(handleATR);
 }
 
 //+------------------------------------------------------------------+
 void OnTick()
 {
-   // Only act on bar-open ticks
-   if(!IsNewBarOpen()) return;
+   // Process on each new RSI-timeframe bar (not every M1 tick)
+   datetime rsiBarTime = iTime(_Symbol, InpRSITimeframe, 0);
+   bool newRSIBar = (rsiBarTime != lastRSIBar);
+   if(newRSIBar) { lastRSIBar = rsiBarTime; barsSinceLastTrade++; }
 
-   // Get latest tick prices
+   // We still only act on current-chart bar opens for clean execution
+   if(!IsNewBarOpen()) return;
    if(!SymbolInfoTick(_Symbol, currentTick)) return;
 
-   // Read from shift=1 so [0]=last closed bar, [1]=bar before that (confirmed values only)
-   if(CopyBuffer(handleRSI, 0, 1, 3, bufferRSI) != 3)
+   // Read confirmed closed bars from RSI timeframe (shift=1)
+   if(CopyBuffer(handleRSI, 0, 1, 2, bufferRSI) != 2) return;
+   if(CopyBuffer(handleMA,  0, 1, 1, bufferMA)  != 1) return;
+   if(CopyBuffer(handleATR, 0, 1, 1, bufferATR) != 1) return;
+
+   double rsi  = bufferRSI[0];   // last closed RSI-TF bar
+   double ma   = bufferMA[0];    // last closed MA-TF bar
+   double atr  = bufferATR[0];   // last closed current-TF ATR
+   int    oversold = 100 - InpRSILevel;
+
+   // --- RSI state machine (updated on every new RSI-TF bar) ---
+   if(newRSIBar)
    {
-      Print("Failed to get RSI values");
-      return;
+      if(rsi >= InpRSILevel && rsiState == RSI_IDLE)   rsiState = RSI_IN_OVERBOUGHT;
+      if(rsi <= oversold    && rsiState == RSI_IDLE)   rsiState = RSI_IN_OVERSOLD;
    }
 
-   // MA value of the last closed bar
-   if(CopyBuffer(handleMA, 0, 1, 1, bufferMA) != 1)
-   {
-      Print("Failed to get MA value");
-      return;
-   }
+   // Exit signals: RSI leaves the extreme zone it entered
+   bool buySignal  = (rsiState == RSI_IN_OVERSOLD   && rsi > oversold);
+   bool sellSignal = (rsiState == RSI_IN_OVERBOUGHT && rsi < InpRSILevel);
 
-   // Debug print: bufferRSI[0]=last closed bar, bufferRSI[1]=previous bar
-   PrintFormat("RSI[prev]=%.2f  RSI[last]=%.2f  MA=%.5f  Ask=%.5f  Bid=%.5f",
-               bufferRSI[1], bufferRSI[0], bufferMA[0], currentTick.ask, currentTick.bid);
+   if(buySignal || sellSignal) rsiState = RSI_IDLE;
 
-   int openPositions = CountOpenPositions();
-
-   // Cross detection on last two CLOSED bars: [1]=bar before last, [0]=last closed
-   bool rsiBuyCross  = (bufferRSI[1] > (100 - InpRSILevel) && bufferRSI[0] <= (100 - InpRSILevel));
-   bool rsiSellCross = (bufferRSI[1] < InpRSILevel          && bufferRSI[0] >= InpRSILevel);
-
-   // --- Close on opposite signal (if enabled) ---
+   // --- Close on opposite signal (always, even outside session) ---
    if(InpCloseOpposite)
    {
-      if(rsiSellCross) ClosePositions(POSITION_TYPE_BUY);  // overbought → close longs
-      if(rsiBuyCross)  ClosePositions(POSITION_TYPE_SELL); // oversold  → close shorts
+      if(sellSignal) ClosePositions(POSITION_TYPE_BUY);
+      if(buySignal)  ClosePositions(POSITION_TYPE_SELL);
    }
 
-   // Recount after possible closes
-   openPositions = CountOpenPositions();
+   if(!IsActiveSession()) return;
+   if(CountOpenPositions() > 0) return;
+   if(barsSinceLastTrade < InpCooldownBars) return;
 
-   // --- Buy condition ---
-   // RSI last closed bar crossed below oversold AND current Ask is above MA
-   if(rsiBuyCross && currentTick.ask > bufferMA[0] && openPositions == 0)
+   // MA trend filter: simple above/below
+   bool uptrend   = (currentTick.ask > ma);
+   bool downtrend = (currentTick.bid < ma);
+
+   // --- Buy: RSI exits oversold on signal TF + price in uptrend ---
+   if(buySignal && uptrend)
    {
-      double sl = InpStopLoss   > 0 ? NormalizeDouble(currentTick.ask - InpStopLoss   * _Point, _Digits) : 0.0;
-      double tp = InpTakeProfit > 0 ? NormalizeDouble(currentTick.ask + InpTakeProfit * _Point, _Digits) : 0.0;
-      trade.Buy(InpLotSize, _Symbol, currentTick.ask, sl, tp, "RSI MA EA");
+      double sl = NormalizeDouble(currentTick.ask - atr * InpATRSLMult, _Digits);
+      double tp = NormalizeDouble(currentTick.ask + atr * InpATRTPMult, _Digits);
+      if(trade.Buy(InpLotSize, _Symbol, currentTick.ask, sl, tp, "RSI-MA-v4-Buy"))
+         barsSinceLastTrade = 0;
    }
 
-   // --- Sell condition ---
-   // RSI last closed bar crossed above overbought AND current Bid is below MA
-   if(rsiSellCross && currentTick.bid < bufferMA[0] && openPositions == 0)
+   // --- Sell: RSI exits overbought on signal TF + price in downtrend ---
+   if(sellSignal && downtrend)
    {
-      double sl = InpStopLoss   > 0 ? NormalizeDouble(currentTick.bid + InpStopLoss   * _Point, _Digits) : 0.0;
-      double tp = InpTakeProfit > 0 ? NormalizeDouble(currentTick.bid - InpTakeProfit * _Point, _Digits) : 0.0;
-      trade.Sell(InpLotSize, _Symbol, currentTick.bid, sl, tp, "RSI MA EA");
+      double sl = NormalizeDouble(currentTick.bid + atr * InpATRSLMult, _Digits);
+      double tp = NormalizeDouble(currentTick.bid - atr * InpATRTPMult, _Digits);
+      if(trade.Sell(InpLotSize, _Symbol, currentTick.bid, sl, tp, "RSI-MA-v4-Sell"))
+         barsSinceLastTrade = 0;
    }
 }
 
 //+------------------------------------------------------------------+
-//| Returns true only on the first tick of a new bar                  |
-//+------------------------------------------------------------------+
 bool IsNewBarOpen()
 {
-   static datetime previousTime = 0;
-   datetime currentTime = iTime(_Symbol, PERIOD_CURRENT, 0);
-   if(previousTime != currentTime)
-   {
-      previousTime = currentTime;
-      return true;
-   }
+   static datetime prevTime = 0;
+   datetime curTime = iTime(_Symbol, PERIOD_CURRENT, 0);
+   if(prevTime != curTime) { prevTime = curTime; return true; }
    return false;
 }
 
 //+------------------------------------------------------------------+
-//| Count open positions for this EA (by magic number)               |
+bool IsActiveSession()
+{
+   MqlDateTime dt;
+   TimeToStruct(TimeCurrent(), dt);
+   int h = dt.hour;
+   bool london  = InpTradeLondon  && (h >= 8  && h < 17);
+   bool newyork = InpTradeNewYork && (h >= 14 && h < 22);
+   return (london || newyork);
+}
+
 //+------------------------------------------------------------------+
 int CountOpenPositions()
 {
@@ -169,33 +199,25 @@ int CountOpenPositions()
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
-      if(PositionSelectByTicket(ticket))
-      {
-         if(PositionGetString(POSITION_SYMBOL) == _Symbol
-            && PositionGetInteger(POSITION_MAGIC) == 112233)
-            count++;
-      }
+      if(PositionSelectByTicket(ticket)
+         && PositionGetString(POSITION_SYMBOL) == _Symbol
+         && PositionGetInteger(POSITION_MAGIC) == 112233)
+         count++;
    }
    return count;
 }
 
-//+------------------------------------------------------------------+
-//| Close all positions of a given type for this EA                   |
 //+------------------------------------------------------------------+
 void ClosePositions(ENUM_POSITION_TYPE posType)
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
-      if(PositionSelectByTicket(ticket))
-      {
-         if(PositionGetString(POSITION_SYMBOL) == _Symbol
-            && PositionGetInteger(POSITION_MAGIC) == 112233
-            && (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == posType)
-         {
-            trade.PositionClose(ticket);
-         }
-      }
+      if(PositionSelectByTicket(ticket)
+         && PositionGetString(POSITION_SYMBOL) == _Symbol
+         && PositionGetInteger(POSITION_MAGIC) == 112233
+         && (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == posType)
+         trade.PositionClose(ticket);
    }
 }
 //+------------------------------------------------------------------+
