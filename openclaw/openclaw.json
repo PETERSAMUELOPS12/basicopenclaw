@@ -1,0 +1,250 @@
+{
+  "meta": {
+    "lastTouchedVersion": "2026.3.24",
+    "lastTouchedAt": "2026-03-31T06:26:49.524Z"
+  },
+  "wizard": {
+    "lastRunAt": "2026-03-26T12:07:15.241Z",
+    "lastRunVersion": "2026.3.24",
+    "lastRunCommand": "onboard",
+    "lastRunMode": "local"
+  },
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "google": {
+        "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+        "apiKey": "AIzaSyAE3m9wQN664toq8VgBx0GUESn-KhfUUk4",
+        "api": "google-generative-ai",
+        "models": [
+          {
+            "id": "gemini-2.5-pro",
+            "name": "Gemini 2.5 Pro",
+            "input": [
+              "text",
+              "image"
+            ]
+          },
+          {
+            "id": "gemini-2.5-flash",
+            "name": "Gemini 2.5 Flash",
+            "input": [
+              "text",
+              "image"
+            ]
+          },
+          {
+            "id": "gemini-2.0-flash-lite",
+            "name": "Gemini 2.0 Flash-Lite",
+            "input": [
+              "text",
+              "image"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "google/gemini-2.5-flash"
+      },
+      "workspace": "/root/.openclaw/workspace",
+      "compaction": {
+        "mode": "safeguard",
+        "model": "google/gemini-2.5-flash"
+      }
+    }
+  },
+  "tools": {
+    "profile": "full",
+    "deny": [
+      "browser",
+      "web_search",
+      "web_fetch"
+    ]
+  },
+  "commands": {
+    "native": "auto",
+    "nativeSkills": "auto",
+    "restart": true,
+    "ownerDisplay": "raw"
+  },
+  "session": {
+    "dmScope": "per-channel-peer"
+  },
+  "channels": {
+    "telegram": {
+      "enabled": true,
+      "dmPolicy": "open",
+      "botToken": "8312577290:AAFKQmLMITZQgJ_E32g-eVSob_vHCphJ8zw",
+      "allowFrom": [
+        "*"
+      ],
+      "groupPolicy": "open",
+      "streaming": "partial"
+    }
+  },
+  "gateway": {
+    "port": 37285,
+    "mode": "local",
+    "bind": "loopback",
+    "controlUi": {
+      "basePath": "/07foaf",
+      "allowedOrigins": [
+        "http://43.156.177.151:37285"
+      ],
+      "allowInsecureAuth": false,
+      "dangerouslyDisableDeviceAuth": false
+    },
+    "auth": {
+      "mode": "token",
+      "token": "c6cb06ed3795228f4e6b43691b51840a07e690407f3712e8"
+    },
+    "tailscale": {
+      "mode": "off",
+      "resetOnExit": false
+    }
+  },
+  "skills": {
+    "install": {
+      "nodeManager": "npm"
+    }
+  },
+  "plugins": {
+    "allow": [
+      "adp-openclaw",
+      "ddingtalk",
+      "lightclawbot",
+      "openclaw-plugin-yuanbao",
+      "openclaw-qqbot",
+      "openclaw-weixin",
+      "wecom",
+      "acpx",
+      "feishu"
+    ],
+    "entries": {
+      "feishu": {
+        "enabled": true
+      },
+      "openclaw-qqbot": {
+        "enabled": false
+      },
+      "ddingtalk": {
+        "enabled": true
+      },
+      "wecom": {
+        "enabled": true
+      },
+      "adp-openclaw": {
+        "enabled": true
+      },
+      "openclaw-plugin-yuanbao": {
+        "enabled": true
+      },
+      "openclaw-weixin": {
+        "enabled": true
+      },
+      "lightclawbot": {
+        "enabled": true
+      },
+      "acpx": {
+        "enabled": true
+      }
+    },
+    "installs": {
+      "openclaw-qqbot": {
+        "source": "npm",
+        "spec": "@tencent-connect/openclaw-qqbot",
+        "installPath": "/root/.openclaw/extensions/openclaw-qqbot",
+        "version": "1.6.5",
+        "resolvedName": "@tencent-connect/openclaw-qqbot",
+        "resolvedVersion": "1.6.5",
+        "resolvedSpec": "@tencent-connect/openclaw-qqbot@1.6.5",
+        "integrity": "sha512-791d8Jgq8VJMeK5NOmIqnXX+nZJpr49Eu5wBvtak9a2TBQukN3WQMqvwoHtZLwJkBocls664PHj/hNhVmBb7Mg==",
+        "shasum": "22ccc6173a88ea3ba9c91caa65738ecd1b694162",
+        "resolvedAt": "2026-03-26T12:07:29.777Z",
+        "installedAt": "2026-03-26T12:08:15.304Z"
+      },
+      "ddingtalk": {
+        "source": "npm",
+        "spec": "@largezhou/ddingtalk",
+        "installPath": "/root/.openclaw/extensions/ddingtalk",
+        "version": "2.0.1",
+        "resolvedName": "@largezhou/ddingtalk",
+        "resolvedVersion": "2.0.1",
+        "resolvedSpec": "@largezhou/ddingtalk@2.0.1",
+        "integrity": "sha512-qKDndqVb6nj1CJ+IX+9DF86qhxrjvJYerk3ooir+TfiQD7RI8/HminvGzXf5g8SRsFF/wWP8vF/Gha5HCNfTJQ==",
+        "shasum": "9a8c22c264691f8a7bd6966cab998847c95dfd4d",
+        "resolvedAt": "2026-03-26T12:08:22.749Z",
+        "installedAt": "2026-03-26T12:08:41.781Z"
+      },
+      "wecom": {
+        "source": "npm",
+        "spec": "@mocrane/wecom",
+        "installPath": "/root/.openclaw/extensions/wecom",
+        "version": "2026.3.24",
+        "resolvedName": "@mocrane/wecom",
+        "resolvedVersion": "2026.3.24",
+        "resolvedSpec": "@mocrane/wecom@2026.3.24",
+        "integrity": "sha512-RXpA5N6FXxm/4Awwqkqsa54XR9hLjyfg7adr28SWBFczqSDJAjVx+EN66NdpjP+UMR/q9QILMTq3ZhgEAHcHbA==",
+        "shasum": "90a291cd60ce789b52c30b9746c76363a8aa150c",
+        "resolvedAt": "2026-03-26T12:09:10.127Z",
+        "installedAt": "2026-03-26T12:09:50.883Z"
+      },
+      "adp-openclaw": {
+        "source": "npm",
+        "spec": "adp-openclaw",
+        "installPath": "/root/.openclaw/extensions/adp-openclaw",
+        "version": "0.0.77",
+        "resolvedName": "adp-openclaw",
+        "resolvedVersion": "0.0.77",
+        "resolvedSpec": "adp-openclaw@0.0.77",
+        "integrity": "sha512-BwHDHAXE7xACepqWk3Uo4KS6yUhDa09myvGZyu1etz5m1iAdCWAaU+ycUOamCi8k58RoPMogq68n8QvnAV3Elw==",
+        "shasum": "e4e98ee7b743a8a2d195584610dde3849885863c",
+        "resolvedAt": "2026-03-26T12:10:01.516Z",
+        "installedAt": "2026-03-26T12:10:06.026Z"
+      },
+      "openclaw-plugin-yuanbao": {
+        "source": "npm",
+        "spec": "openclaw-plugin-yuanbao",
+        "installPath": "/root/.openclaw/extensions/openclaw-plugin-yuanbao",
+        "version": "2.1.0",
+        "resolvedName": "openclaw-plugin-yuanbao",
+        "resolvedVersion": "2.1.0",
+        "resolvedSpec": "openclaw-plugin-yuanbao@2.1.0",
+        "integrity": "sha512-zmg0mOdJiOSGslJugCSult8d+MhRXgx4Mhku+I2O5vkVhgmYufrtjPwqMDvKBRxoKYKusqlCWrZ/MKZ6CnlyNA==",
+        "shasum": "86c2ab6a0aa2b26381e936bab41bde34e6a37069",
+        "resolvedAt": "2026-03-26T12:10:14.461Z",
+        "installedAt": "2026-03-26T12:10:57.555Z"
+      },
+      "openclaw-weixin": {
+        "source": "npm",
+        "spec": "@tencent-weixin/openclaw-weixin",
+        "installPath": "/root/.openclaw/extensions/openclaw-weixin",
+        "version": "2.0.1",
+        "resolvedName": "@tencent-weixin/openclaw-weixin",
+        "resolvedVersion": "2.0.1",
+        "resolvedSpec": "@tencent-weixin/openclaw-weixin@2.0.1",
+        "integrity": "sha512-Ib7onvLU8a1ox9craMZxPwrN+ffJQJbToZzeMwoYryBOMIoBlVY0oCuQF7BZvZ7GRQQKOSSAdxvFkO47hKu0rg==",
+        "shasum": "06339fdc83226454e1286221889fd62c76ae2463",
+        "resolvedAt": "2026-03-26T12:11:09.847Z",
+        "installedAt": "2026-03-26T12:11:23.163Z"
+      },
+      "lightclawbot": {
+        "source": "npm",
+        "spec": "lightclawbot",
+        "installPath": "/root/.openclaw/extensions/lightclawbot",
+        "version": "1.1.1",
+        "resolvedName": "lightclawbot",
+        "resolvedVersion": "1.1.1",
+        "resolvedSpec": "lightclawbot@1.1.1",
+        "integrity": "sha512-OneabBsWiF0v59C4mBdhcA2cqPoD8KIhqU3/+WxYebxXa9jeNd9i6yNc8LqMprAa4ONZK5yf26WGP4h/fIfE6Q==",
+        "shasum": "fe10150452d6eb06bb91721c6af407b585ef7081",
+        "resolvedAt": "2026-03-26T12:11:37.751Z",
+        "installedAt": "2026-03-26T12:11:55.837Z"
+      }
+    }
+  }
+}
